@@ -20,6 +20,8 @@ test {
 /// How far ahead of what is heard the sound is made: enough for the
 /// thread to be late now and then, and little enough not to be noticed.
 const lead_ns = 30 * std.time.ns_per_ms;
+/// How long the sound's stream is kept with nothing sounding.
+const idle_ns = 5 * std.time.ns_per_s;
 
 /// The sound: made from what the queue says, and sent to the sound
 /// manager, on a thread of its own.
@@ -37,6 +39,8 @@ const Sound = struct {
         // When frame 0 of `sent` would be heard, as near as that goes.
         var start_ns: u64 = 0;
         var sent: u64 = 0;
+        // When last anything sounded.
+        var sounded_ns: u64 = 0;
         while (true) {
             while (s.queue.take()) |e| sy.apply(e);
             const now = sys.nowNs();
@@ -47,11 +51,21 @@ const Sound = struct {
                     continue;
                 }
                 tried_ns = now;
-                stream = audio.Stream.open(synth.rate);
+                // Heard at once: over Bluetooth, the sound breaks up a
+                // moment when the radio is busy, rather than coming late.
+                stream = audio.Stream.openWith(.{ .rate = synth.rate, .latency = .low });
                 start_ns = now;
                 sent = 0;
                 pending_len = 0;
                 if (stream == null) continue;
+            }
+            // Silent a while: the stream let go (other sound is played
+            // smoothly again, and the output let go once all are quiet).
+            if (sy.sounding()) sounded_ns = now;
+            if (now - sounded_ns > idle_ns and pending_len == 0) {
+                stream.?.close();
+                stream = null;
+                continue;
             }
             const st = &stream.?;
             // Behind (the thread held up, or silence): start from now.
