@@ -8,8 +8,8 @@
         // Piano is built with. To build with a Dazzle checkout beside it
         // instead: `zig build --fork=../dazzle`.
         .dazzle = .{
-            .url = "git+https://github.com/dazzleos/dazzle#72bb21881d866abb058983787cb962a01a77a614",
-            .hash = "dazzle-0.0.0-ze61IFBjQwHxb1RliV8VNZuXslGw2kF5BymaHfWUvUJo",
+            .url = "git+https://github.com/dazzleos/dazzle#dd0d4db9e1c3606bb4597e5023a32535e6bf3452",
+            .hash = "dazzle-0.0.0-ze61IKeCQwFRsnCbmR2w2RF2q97SP2hEn4G6U4EnemZ4",
         },
     },
     .paths = .{
