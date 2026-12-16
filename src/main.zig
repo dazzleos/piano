@@ -20,8 +20,9 @@ test {
 /// How far ahead of what is heard the sound is made: enough for the
 /// thread to be late now and then, and little enough not to be noticed.
 const lead_ns = 30 * std.time.ns_per_ms;
-/// How long the sound's stream is kept with nothing sounding.
-const idle_ns = 5 * std.time.ns_per_s;
+/// How long the sound's stream is kept with nothing sounding: a while,
+/// since starting again takes a Bluetooth speaker a good part of a second.
+const idle_ns = 60 * std.time.ns_per_s;
 
 /// The sound: made from what the queue says, and sent to the sound
 /// manager, on a thread of its own.
