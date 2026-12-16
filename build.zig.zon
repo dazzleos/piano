@@ -1,0 +1,21 @@
+.{
+    .name = .piano,
+    .version = "0.0.0",
+    .fingerprint = 0x16b834ac542722b0, // Changing this has security and trust implications.
+    .minimum_zig_version = "0.17.1",
+    .dependencies = .{
+        // Dazzle's modules (kete_vc4 and the rest) and tools, which
+        // Piano is built with. To build with a Dazzle checkout beside it
+        // instead: `zig build --fork=../dazzle`.
+        .dazzle = .{
+            .url = "git+https://github.com/dazzleos/dazzle#72bb21881d866abb058983787cb962a01a77a614",
+            .hash = "dazzle-0.0.0-ze61IFBjQwHxb1RliV8VNZuXslGw2kF5BymaHfWUvUJo",
+        },
+    },
+    .paths = .{
+        "build.zig",
+        "build.zig.zon",
+        "src",
+        "LICENSE",
+    },
+}
