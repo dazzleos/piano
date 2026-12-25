@@ -17,6 +17,7 @@ pub fn build(b: *std.Build) void {
         .icon = .music_note,
         .title = "Piano",
         .description = "A keyboard to play, or to play from a MIDI instrument",
-        .about = "A piano keyboard to play on the screen, or from a MIDI instrument connected by Bluetooth or USB: its keys light up as they are played, and the sustain pedal and pitch bend work. What you play is recorded as sheet music, to change note by note and to play back.",
+        .about = "A piano keyboard to play on the screen, or from a MIDI instrument connected by Bluetooth or USB: its keys light up as they are played, and the sustain pedal and pitch bend work. What you play is recorded as sheet music, to change note by note and to play back, and saved with your files as a MIDI file that other music programs open.",
+        .handles = &.{ "audio/midi", "audio/x-midi" },
     });
 }

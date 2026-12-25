@@ -17,12 +17,18 @@ const synth = @import("synth.zig");
 const keyboard = @import("keyboard.zig");
 const score = @import("score.zig");
 const sheet = @import("sheet.zig");
+const midi = @import("midi.zig");
+const tunes = @import("tunes.zig");
+
+const print = sys.print;
 
 test {
     _ = synth;
     _ = keyboard;
     _ = score;
     _ = sheet;
+    _ = midi;
+    _ = tunes;
 }
 
 /// How far ahead of what is heard the sound is made: enough for the
@@ -120,6 +126,22 @@ const Piano = struct {
     player: ?score.Player = null,
     /// The note picked on the sheet, to change or to remove.
     selected: ?usize = null,
+    /// The file the score is kept in, once it is saved or opened: Save
+    /// writes it again, and a score with none is saved as a new tune.
+    path_buf: [256]u8 = undefined,
+    path: ?[:0]const u8 = null,
+    /// Where tunes are kept (with the user's files; the tests use a
+    /// folder of their own).
+    tunes_dir: []const u8 = tunes.dir,
+    /// The tunes there, as the Open menu last listed them, and what opens
+    /// each of them.
+    list: tunes.List = .{},
+    opens: [tunes.max_listed]OpenOne = undefined,
+    /// Where the Open menu goes, from the button it belongs to.
+    open_from: kete.WidgetAnchor = .{},
+    /// What was done last, said in the window ("Saved Tune 1.mid ...").
+    notice_buf: [160]u8 = undefined,
+    notice_len: usize = 0,
 
     /// How hard a note played back is struck.
     const playback_velocity = 90;
@@ -194,6 +216,7 @@ const Piano = struct {
     }
 
     fn record(p: *Piano) void {
+        p.notice_len = 0;
         if (p.recorder) |*r| {
             r.stop(&p.score, sys.nowNs());
             p.recorder = null;
@@ -228,15 +251,19 @@ const Piano = struct {
         p.player = null;
     }
 
+    /// Starts again, on a tune of its own (what is saved stays saved).
     fn clear(p: *Piano) void {
         p.stopPlaying();
         p.recorder = null;
         p.score.clear();
         p.selected = null;
+        p.path = null;
+        p.notice_len = 0;
     }
 
     fn select(p: *Piano, i: ?usize) void {
         p.selected = i;
+        p.notice_len = 0;
     }
 
     /// A note dragged somewhere else on the staff: it sounds where it
@@ -286,12 +313,105 @@ const Piano = struct {
         p.selected = if (forward) @min(i + 1, p.score.len - 1) else i -| 1;
     }
 
+    fn setNotice(p: *Piano, comptime f: []const u8, args: anytype) void {
+        p.notice_len = if (std.fmt.bufPrint(&p.notice_buf, f, args)) |t| t.len else |_| 0;
+    }
+
+    fn notice(p: *const Piano) []const u8 {
+        return p.notice_buf[0..p.notice_len];
+    }
+
+    /// The tune the score is kept in, if it is kept in one.
+    fn tuneName(p: *const Piano) []const u8 {
+        return if (p.path) |path| std.fs.path.basename(path) else "";
+    }
+
+    /// Keeps `path` as the file the score is in (which Save writes again).
+    fn keepPath(p: *Piano, path: []const u8) void {
+        // It may be the one it is kept in already.
+        if (@intFromPtr(path.ptr) == @intFromPtr(&p.path_buf)) return;
+        p.path = std.mem.printSentinel(&p.path_buf, "{s}", .{path}, 0) catch null;
+    }
+
+    /// Saves the score with the user's files: the tune it came from, or a
+    /// new one ("Tune 3.mid").
+    fn save(p: *Piano) void {
+        if (p.recorder != null) p.record();
+        p.tidy();
+        var buf: [256]u8 = undefined;
+        const path = p.path orelse tunes.newPath(p.tunes_dir, &buf) orelse {
+            p.setNotice("There is nowhere to save a tune", .{});
+            return;
+        };
+        tunes.save(path, &p.score) catch |err| {
+            print(sys.log_warning ++ "dazzle-piano: cannot save {s}: {s}\n", .{ path, @errorName(err) });
+            p.setNotice("{s} was not saved: {s}", .{ std.fs.path.basename(path), tunes.describeSaveError(err) });
+            return;
+        };
+        p.keepPath(path);
+        p.setNotice("Saved {s} with your files", .{p.tuneName()});
+    }
+
+    /// The tunes there are now, for the Open menu.
+    fn listTunes(p: *Piano) void {
+        p.list = .load(p.tunes_dir);
+        for (0..p.list.len) |i| p.opens[i] = .{ .piano = p, .which = i };
+    }
+
+    /// Lists the tunes there are and opens the menu to choose one from.
+    fn openMenu(p: *Piano) void {
+        p.listTunes();
+        var items: [tunes.max_listed]kete.MenuItem = undefined;
+        for (0..p.list.len) |i| items[i] = .{
+            .label = p.list.name(i),
+            .leading_icon = .music_note,
+            .on_press = .of(&p.opens[i], OpenOne.press),
+        };
+        if (p.list.len == 0) {
+            items[0] = .{ .label = "No tunes saved yet", .enabled = false };
+            return p.open_from.openMenu(items[0..1]);
+        }
+        p.open_from.openMenu(items[0..p.list.len]);
+    }
+
+    /// Opens tune `which` of those the menu listed.
+    fn openTune(p: *Piano, which: usize) void {
+        var buf: [512]u8 = undefined;
+        const path = p.list.path(p.tunes_dir, which, &buf) orelse return;
+        const name = p.list.name(which);
+        p.stopPlaying();
+        p.recorder = null;
+        tunes.open(path, &p.score) catch |err| {
+            print(sys.log_warning ++ "dazzle-piano: cannot open {s}: {s}\n", .{ path, @errorName(err) });
+            p.setNotice("{s} could not be opened: {s}", .{ name, tunes.describeOpenError(err) });
+            return;
+        };
+        p.selected = null;
+        p.keepPath(path);
+        p.setNotice("Opened {s}", .{name});
+    }
+
+    /// The tune Files (or the command line) started it with.
+    fn openPath(p: *Piano, path: [:0]const u8) void {
+        tunes.open(path, &p.score) catch |err| {
+            print(sys.log_warning ++ "dazzle-piano: cannot open {s}: {s}\n", .{ path, @errorName(err) });
+            p.setNotice("{s} could not be opened: {s}", .{ std.fs.path.basename(path), tunes.describeOpenError(err) });
+            return;
+        };
+        p.keepPath(path);
+    }
+
     /// The keys that work the sheet: the note picked is moved, made longer
     /// or shorter, and removed; Space plays.
     fn key(p: *Piano, k: kete.Event.Key) bool {
         switch (k.key) {
             .space => {
                 if (k.pressed) p.play();
+                return true;
+            },
+            .s => {
+                if (!k.ctrl) return false;
+                if (k.pressed) p.save();
                 return true;
             },
             .delete, .backspace => {
@@ -317,6 +437,33 @@ const Piano = struct {
             },
             else => return false,
         }
+    }
+};
+
+/// One tune in the Open menu: what its item does when it is pressed.
+const OpenOne = struct {
+    piano: *Piano,
+    which: usize,
+
+    fn press(o: *OpenOne) void {
+        o.piano.openTune(o.which);
+    }
+};
+
+/// The Open button, which keeps where it is so that its menu opens below
+/// it (the menu is made when it is pressed, from the tunes there are then).
+const OpenButton = struct {
+    piano: *Piano,
+
+    pub const State = struct { anchor: kete.WidgetAnchor = .{} };
+
+    pub fn build(self: *const OpenButton, cx: *kete.BuildContext, state: *State) kete.Widget {
+        state.anchor = cx.anchor();
+        self.piano.open_from = state.anchor;
+        return cx.make(kete.IconButton{
+            .icon = .folder_open,
+            .on_press = .of(self.piano, Piano.openMenu),
+        });
     }
 };
 
@@ -354,11 +501,15 @@ const Root = struct {
                                     .icon = if (playing) .stop else .play_arrow,
                                     .on_press = if (p.score.len > 0) .of(p, Piano.play) else null,
                                 },
-                                kete.TextButton{
-                                    .label = "Clear",
-                                    .icon = .delete,
-                                    .on_press = if (p.score.len > 0) .of(p, Piano.clear) else null,
-                                },
+                                kete.Tooltip{ .text = "Start a new tune", .child = cx.make(kete.IconButton{
+                                    .icon = .note_add,
+                                    .on_press = if (p.score.len > 0 or p.path != null) .of(p, Piano.clear) else null,
+                                }) },
+                                kete.Tooltip{ .text = "Open a tune", .child = cx.make(OpenButton{ .piano = p }) },
+                                kete.Tooltip{ .text = "Save with your files (Ctrl+S)", .child = cx.make(kete.IconButton{
+                                    .icon = .save,
+                                    .on_press = if (p.score.len > 0) .of(p, Piano.save) else null,
+                                }) },
                                 kete.Expanded{ .child = cx.make(kete.Padding{
                                     .padding = .symmetric(8, 0),
                                     .child = cx.make(kete.Text{ .text = status(cx, p, picked), .ellipsis = true, .wrap = false }),
@@ -404,8 +555,9 @@ const Root = struct {
     }
 };
 
-/// What the sheet is doing, or what to do with it.
+/// What the sheet is doing, what was done last, or what to do with it.
 fn status(cx: *kete.BuildContext, p: *const Piano, picked: ?score.Note) []const u8 {
+    if (p.notice().len > 0) return p.notice();
     if (p.recorder != null) return "Recording: play the keys";
     if (p.player != null) return "Playing";
     if (picked) |n| {
@@ -416,17 +568,23 @@ fn status(cx: *kete.BuildContext, p: *const Piano, picked: ?score.Note) []const 
         });
     }
     if (p.score.len == 0) return "Record what you play, on the keys or a MIDI instrument: connect one in Settings, Bluetooth";
+    if (p.path != null) return cx.fmt("{s} · press a note to change it; Space plays", .{p.tuneName()});
     return "Press a note to change it; Space plays";
 }
 
 pub fn main(init: std.process.Init) !void {
     sys.logToKmsgIfStderr();
+    // The tune to open, if Files (or the command line) gave one.
+    var args = init.minimal.args.iterate();
+    _ = args.skip();
+    const opening: ?[:0]const u8 = if (args.next()) |a| std.mem.span(a.ptr) else null;
     const sound = try std.heap.page_allocator.create(Sound);
     sound.* = .{};
     const thread = try std.Thread.spawn(.{ .stack_size = 64 * 1024 }, Sound.run, .{sound});
     thread.detach();
 
     var piano: Piano = .{ .sound = sound };
+    if (opening) |path| piano.openPath(path);
     const root: Root = .{ .piano = &piano };
     var host: kete_vc4.Host = undefined;
     try host.init(std.heap.page_allocator, init.io, init.minimal.environ, .{ .app_id = "dazzle-piano", .midi = true });
@@ -472,8 +630,16 @@ test "a take is written down, changed, played back and removed, and the window f
         try testing.expect(!overflows(u.root.?));
     }
 
-    // The note picked is moved and made longer.
+    // With a note picked the toolbar says the most, and still fits.
     piano.select(0);
+    piano.setNotice("Saved Tune 10.mid with your files", .{});
+    for (test_sizes, 0..) |size, i| {
+        u.frame(size[0], size[1], 2 * test_sizes.len + i, root);
+        try testing.expect(!overflows(u.root.?));
+    }
+    piano.notice_len = 0;
+
+    // The note picked is moved and made longer.
     piano.move(2);
     try testing.expectEqual(@as(u7, 62), piano.score.at(0).pitch);
     const was = piano.score.at(0).len;
@@ -489,6 +655,40 @@ test "a take is written down, changed, played back and removed, and the window f
     piano.play();
     try testing.expect(!piano.held[62]);
     try testing.expectEqual(null, piano.player);
+
+    // Saved with the user's files, as a tune of its own.
+    var dir_buf: [64]u8 = undefined;
+    const dir = std.mem.printSentinel(&dir_buf, "/tmp/dazzle-piano-app-{d}", .{std.os.linux.getpid()}, 0) catch unreachable;
+    sys.files.removeTree(dir);
+    _ = std.os.linux.mkdir(dir, 0o755);
+    defer sys.files.removeTree(dir);
+    piano.tunes_dir = dir;
+    piano.save();
+    try testing.expect(piano.path != null);
+    try testing.expectEqualStrings("Tune 1.mid", piano.tuneName());
+    try testing.expect(std.mem.startsWith(u8, piano.notice(), "Saved Tune 1.mid"));
+    const saved = piano.score.len;
+
+    // Started again: the score is empty and the next tune is a new one.
+    piano.clear();
+    try testing.expectEqual(@as(usize, 0), piano.score.len);
+    try testing.expectEqual(null, piano.path);
+    // Opened again: the notes are back, from the tune the menu lists.
+    piano.listTunes();
+    try testing.expectEqual(@as(usize, 1), piano.list.len);
+    try testing.expectEqualStrings("Tune 1.mid", piano.list.name(0));
+    piano.openTune(0);
+    try testing.expectEqual(saved, piano.score.len);
+    try testing.expectEqualStrings("Tune 1.mid", piano.tuneName());
+    // Saved again over the same tune, not beside it.
+    piano.save();
+    piano.listTunes();
+    try testing.expectEqual(@as(usize, 1), piano.list.len);
+    for (test_sizes, 0..) |size, i| {
+        u.frame(size[0], size[1], 3 * test_sizes.len + i, root);
+        try testing.expect(!overflows(u.root.?));
+    }
+    piano.select(0);
 
     // The note picked is removed.
     piano.remove();

@@ -16,6 +16,17 @@ Notes are fitted to sixteenths at 100 beats a minute, so what is shown is
 what is played; rests are not written, the space between notes shows
 them.
 
+Save (Ctrl+S) keeps the tune with your files as a MIDI file ("Tune
+1.mid"), which other music programs open; Open lists the tunes saved
+there, and New starts another. A tune opened again is the score as it
+was. Piano opens the MIDI file it is given on the command line, too:
+
+    dazzle-piano "/data/user/Tune 1.mid"
+
+A tune from another program opens here as well, as far as the sheet can
+show it: its notes are fitted to sixteenths and to the lengths the staff
+has, and it is played at Piano's own beat.
+
 Install it on Dazzle from Settings, Software.
 
 ## Building
